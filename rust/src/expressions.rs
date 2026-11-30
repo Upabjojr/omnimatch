@@ -389,10 +389,28 @@ pub enum ExprKind {
     Operation { head: Head, operands: Vec<Expr> },
 }
 
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Debug)]
 struct Node {
     kind: ExprKind,
     variable_name: Option<String>,
+    /// The hash of `(kind, variable_name)`, computed once: hashing an
+    /// expression (the matchers' caches key on bindings) would otherwise
+    /// walk the whole tree every time.
+    hash: u64,
+}
+
+impl PartialEq for Node {
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash && self.kind == other.kind && self.variable_name == other.variable_name
+    }
+}
+
+impl Eq for Node {}
+
+impl Hash for Node {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
+    }
 }
 
 /// An immutable expression. Cloning is cheap (reference counted).
@@ -401,7 +419,11 @@ pub struct Expr(Arc<Node>);
 
 impl Expr {
     fn from_parts(kind: ExprKind, variable_name: Option<String>) -> Expr {
-        Expr(Arc::new(Node { kind, variable_name }))
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        kind.hash(&mut hasher);
+        variable_name.hash(&mut hasher);
+        let hash = hasher.finish();
+        Expr(Arc::new(Node { kind, variable_name, hash }))
     }
 
     // ── constructors ──
