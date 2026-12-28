@@ -2,21 +2,31 @@
 import pytest
 from types import ModuleType
 
-from omnimatch.expressions.expressions import Wildcard, Operation
+from omnimatch.expressions.expressions import Wildcard, Operation, SymbolWrapper
 from omnimatch.matching.one_to_one import match as match_one_to_one
 from omnimatch.matching.many_to_one import ManyToOneMatcher
 from omnimatch.expressions.functions import preorder_iter
 from omnimatch.matching.code_generation import CodeGenerator
 from omnimatch.matching.json_serialization import to_json, from_json
 
+try:
+    import omnimatch_native  # the Rust matchers (rust/omnimatch-python), if installed
+except ImportError:
+    omnimatch_native = None
+
+NATIVE_ONE_TO_ONE = ['native-one-to-one'] if omnimatch_native else []
+NATIVE_MANY_TO_ONE = ['native-many-to-one'] if omnimatch_native else []
+
+
 def pytest_configure():
     pytest.matcher = None
 
 def pytest_generate_tests(metafunc):
     if 'match' in metafunc.fixturenames:
-        metafunc.parametrize('match', ['one-to-one', 'many-to-one', 'generated', 'json-roundtrip'], indirect=True)
+        metafunc.parametrize('match', ['one-to-one', 'many-to-one', 'generated', 'json-roundtrip']
+                             + NATIVE_ONE_TO_ONE + NATIVE_MANY_TO_ONE, indirect=True)
     if 'match_many' in metafunc.fixturenames:
-        metafunc.parametrize('match_many', ['many-to-one', 'generated', 'json-roundtrip'], indirect=True)
+        metafunc.parametrize('match_many', ['many-to-one', 'generated', 'json-roundtrip'] + NATIVE_MANY_TO_ONE, indirect=True)
 
 
 def match_many_to_one(expression, *patterns):
@@ -90,6 +100,14 @@ def match_json_roundtrip(expression, *patterns):
         yield substitution
 
 
+def match_native_many_to_one(expression, *patterns):
+    if any(isinstance(e, SymbolWrapper) for e in preorder_iter(expression)):
+        pytest.xfail('omnimatch_native does not support SymbolWrapper')
+    matcher = omnimatch_native.ManyToOneMatcher(*patterns)
+    for _, substitution in matcher.match(expression):
+        yield substitution
+
+
 @pytest.fixture
 def match(request):
     pytest.matcher = request.param
@@ -101,6 +119,10 @@ def match(request):
         return match_generated
     elif request.param == 'json-roundtrip':
         return match_json_roundtrip
+    elif request.param == 'native-one-to-one':
+        return omnimatch_native.match
+    elif request.param == 'native-many-to-one':
+        return match_native_many_to_one
     else:
         raise ValueError("Invalid internal test config")
 
@@ -114,5 +136,7 @@ def match_many(request):
         return match_generated
     elif request.param == 'json-roundtrip':
         return match_json_roundtrip
+    elif request.param == 'native-many-to-one':
+        return match_native_many_to_one
     else:
         raise ValueError("Invalid internal test config")

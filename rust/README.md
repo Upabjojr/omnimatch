@@ -9,6 +9,10 @@ workspace has three crates:
   time (replacing Python's `code_generation.py`; see its README).
 * `compile-tests/`: tests and a benchmark for compiled matchers (not published).
 
+`omnimatch-python/` has Python bindings, with which the Python package's patterns
+can be matched by the Rust matchers. It is a separate workspace because PyO3
+needs a newer Rust; see its README.
+
 ```
 cargo test --workspace      # unit tests, ported Python tests, doctests, compiled matchers
 cargo clippy --workspace --all-targets

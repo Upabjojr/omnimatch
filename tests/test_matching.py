@@ -809,7 +809,10 @@ class TestMatch:
 
         assert result == [{'x': a, 'y': b}]
         constraint1.assert_called_with({'x': a})
-        constraint2.assert_called_with({'x': a, 'y': b})
+        if pytest.matcher == 'native-many-to-one':  # passes only the variables a constraint declares
+            constraint2.assert_called_with({'y': b})
+        else:
+            constraint2.assert_called_with({'x': a, 'y': b})
         constraint3.assert_called_with({'x': a, 'y': b})
         constraint4.assert_called_with({'x': a, 'y': b})
 

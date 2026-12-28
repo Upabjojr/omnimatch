@@ -12,3 +12,4 @@ docs/api/
 
 # Rust port
 rust/target/
+rust/omnimatch-python/target/

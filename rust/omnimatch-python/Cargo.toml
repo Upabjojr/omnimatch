@@ -1,0 +1,20 @@
+[package]
+name = "omnimatch-python"
+version = "0.0.3"
+edition = "2021"
+rust-version = "1.85"
+description = "Python bindings for the Rust port of omnimatch"
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "omnimatch_native"
+crate-type = ["cdylib"]
+# the tests are in Python (tests/)
+test = false
+doctest = false
+
+[dependencies]
+omnimatch = { path = ".." }
+pyo3 = { version = "0.30.1", features = ["abi3-py310"] }

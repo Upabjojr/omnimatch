@@ -13,3 +13,5 @@ readme = "README.md"
 
 [workspace]
 members = ["omnimatch-compile", "compile-tests"]
+# Python bindings: needs a newer Rust than the workspace (see its README)
+exclude = ["omnimatch-python"]
