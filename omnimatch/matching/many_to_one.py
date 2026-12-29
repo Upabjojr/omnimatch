@@ -1296,21 +1296,25 @@ class CommutativeMatcher(TypedModel):
                 yield pattern_index, substitution
 
     def add_subject(self, subject: Expression) -> int:
+        # Find all matches before caching any of them: a constraint may raise an
+        # exception, and an incomplete entry would hide matches from then on.
         # Handle the optional sentinel case separately
         if subject is None:
             if self.optional_subject_id == -1:
+                matches = [(index, Substitution(subst)) for index, subst in self.get_match_iter(subject)]
                 # Allocate a unique ID for the optional slot (large negative to never clash)
                 self.optional_subject_id = -1000000
-                for pattern_index, substitution in self.get_match_iter(subject):
-                    self.bipartite.setdefault((self.optional_subject_id, pattern_index), []).append(Substitution(substitution))
+                for pattern_index, substitution in matches:
+                    self.bipartite.setdefault((self.optional_subject_id, pattern_index), []).append(substitution)
                     self.optional_pattern_ids.add(pattern_index)
             return self.optional_subject_id
         # Normal subject handling
         if subject not in self.subjects:
-            subject_id, pattern_set = self.subjects[subject] = (len(self.subjects), set())
+            matches = [(index, Substitution(subst)) for index, subst in self.get_match_iter(subject)]
+            subject_id, pattern_set = self.subjects[subject] = (len(self.subjects_by_id), set())
             self.subjects_by_id[subject_id] = subject
-            for pattern_index, substitution in self.get_match_iter(subject):
-                self.bipartite.setdefault((subject_id, pattern_index), []).append(Substitution(substitution))
+            for pattern_index, substitution in matches:
+                self.bipartite.setdefault((subject_id, pattern_index), []).append(substitution)
                 pattern_set.add(pattern_index)
         else:
             subject_id, _ = self.subjects[subject]

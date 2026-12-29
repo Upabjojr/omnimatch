@@ -382,3 +382,27 @@ def test_add_between_matches_is_like_a_new_matcher(seed):
                 new.add(p, label)
             for subject in subjects:
                 assert matches(reused, subject) == matches(new, subject)
+
+
+@pytest.mark.parametrize('pattern, subject, expected', [
+    (f_c(f(x_), b),             f_c(f(a), b),           {'x': a}),
+    (f_ac(f(x_), b),            f_ac(f(a), b),          {'x': a}),
+    (f_c(f_c(f(x_), b), c),     f_c(f_c(f(a), b), c),   {'x': a}),
+    (f_c(a, Wildcard.optional('x', b)), f_c(a),         {'x': b}),
+])  # yapf: disable
+def test_match_after_exception_in_constraint(pattern, subject, expected):
+    """Operand matches interrupted by an exception must not stay in the cache."""
+    failing = True
+
+    def constraint(x):
+        if failing:
+            raise KeyError('test')
+        return True
+
+    matcher = ManyToOneMatcher(Pattern(pattern, CustomConstraint(constraint)))
+    for _ in range(2):
+        with pytest.raises(KeyError):
+            list(matcher.match(subject))
+    failing = False
+    for _ in range(2):
+        assert [s for _, s in matcher.match(subject)] == [expected]
