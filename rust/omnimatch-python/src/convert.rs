@@ -3,11 +3,13 @@
 use std::collections::HashMap;
 
 use omnimatch::{Arity, Expr, ExprKind, Head, Multiset, Replacement, Substitution};
-use pyo3::exceptions::{PyRecursionError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRecursionError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyList, PyTuple, PyType};
+
+use crate::values::Values;
 
 /// Deepest expression accepted. Conversion, comparison and dropping recurse
 /// once per level.
@@ -73,7 +75,7 @@ fn unsupported(object: &Bound<'_, PyAny>) -> PyErr {
     let ty = object.get_type();
     let name = ty.name().map(|n| n.to_string()).unwrap_or_default();
     PyTypeError::new_err(format!(
-        "omnimatch_native does not support {name} objects (only NamedAtom, Wildcard and Operation expressions); \
+        "omnimatch_native does not support {name} objects (only NamedAtom, SymbolWrapper, Wildcard and Operation expressions); \
          use the matchers in omnimatch instead"
     ))
 }
@@ -102,30 +104,41 @@ pub struct Objects {
 
 impl Objects {
     /// Convert a subject, remembering all of its subexpressions.
-    pub fn subject(&mut self, object: &Bound<'_, PyAny>) -> PyResult<Expr> {
+    pub fn subject(&mut self, object: &Bound<'_, PyAny>, values: &mut Values) -> PyResult<Expr> {
         let types = Types::get(object.py())?;
-        self.expr(types, object, 0, false, &mut None)
+        let mut converter = Converter { objects: self, types, values, in_pattern: false };
+        converter.expr(object, 0, false, &mut None)
     }
 
     /// Convert a pattern's expression. Only its wildcards' default values are
     /// remembered, since no other part of it can end up in a substitution.
-    pub fn pattern(&mut self, object: &Bound<'_, PyAny>) -> PyResult<(Expr, PatternInfo)> {
+    pub fn pattern(&mut self, object: &Bound<'_, PyAny>, values: &mut Values) -> PyResult<(Expr, PatternInfo)> {
         let types = Types::get(object.py())?;
         let mut info = Some(PatternInfo::default());
-        let expr = self.expr(types, object, 0, false, &mut info)?;
+        let mut converter = Converter { objects: self, types, values, in_pattern: true };
+        let expr = converter.expr(object, 0, false, &mut info)?;
         Ok((expr, info.unwrap_or_default()))
     }
+}
 
+struct Converter<'a> {
+    objects: &'a mut Objects,
+    types: &'a Types,
+    values: &'a mut Values,
+    in_pattern: bool,
+}
+
+impl Converter<'_> {
     /// `info` is `None` for subjects (and default values).
     fn expr(
         &mut self,
-        types: &Types,
         object: &Bound<'_, PyAny>,
         depth: usize,
         in_commutative: bool,
         info: &mut Option<PatternInfo>,
     ) -> PyResult<Expr> {
         let py = object.py();
+        let types = self.types;
         if depth > MAX_DEPTH {
             return Err(PyRecursionError::new_err(format!("expression is nested more than {MAX_DEPTH} levels deep")));
         }
@@ -141,12 +154,20 @@ impl Objects {
                 Some(v) => atom.with_variable_name(Some(&v)),
                 None => atom,
             }
+        } else if is_a(object, &types.symbol_wrapper)? {
+            let name = object.getattr(intern!(py, "name"))?.extract::<String>()?;
+            let tag = self.values.tag(&name, &object.getattr(intern!(py, "value"))?, self.in_pattern)?;
+            let atom = Expr::tagged_atom(name, tag);
+            match variable_name(object)? {
+                Some(v) => atom.with_variable_name(Some(&v)),
+                None => atom,
+            }
         } else if is_a(object, &types.operation)? {
-            let head = self.head(types, &object.getattr(intern!(py, "head"))?)?;
+            let head = self.head(&object.getattr(intern!(py, "head"))?)?;
             let operands = object.getattr(intern!(py, "operands"))?.cast_into::<PyList>()?;
             let operands = operands
                 .iter()
-                .map(|o| self.expr(types, &o, depth + 1, in_commutative || head.commutative, info))
+                .map(|o| self.expr(&o, depth + 1, in_commutative || head.commutative, info))
                 .collect::<PyResult<Vec<_>>>()?;
             Expr::try_operation(head, operands, variable_name(object)?.as_deref())
                 .map_err(|e| PyValueError::new_err(e.to_string()))?
@@ -156,7 +177,7 @@ impl Objects {
             let name = variable_name(object)?;
             let default = object.getattr(intern!(py, "default_value"))?;
             let default =
-                if default.is_none() { None } else { Some(self.expr(types, &default, depth + 1, false, &mut None)?) };
+                if default.is_none() { None } else { Some(self.expr(&default, depth + 1, false, &mut None)?) };
             if let Some(info) = info {
                 if fixed_size && min_count != 1 {
                     info.long_fixed = true;
@@ -169,14 +190,15 @@ impl Objects {
             return Err(unsupported(object));
         };
         if info.is_none() {
-            self.exprs.entry(expr.clone()).or_insert_with(|| object.clone().unbind());
+            self.objects.exprs.entry(expr.clone()).or_insert_with(|| object.clone().unbind());
         }
         Ok(expr)
     }
 
-    fn head(&mut self, types: &Types, object: &Bound<'_, PyAny>) -> PyResult<Head> {
+    fn head(&mut self, object: &Bound<'_, PyAny>) -> PyResult<Head> {
+        let types = self.types;
         let address = object.as_ptr() as usize;
-        if let Some(head) = self.heads_by_address.get(&address) {
+        if let Some(head) = self.objects.heads_by_address.get(&address) {
             return Ok(head.clone());
         }
         let py = object.py();
@@ -204,9 +226,9 @@ impl Objects {
             builder = builder.wildcard(variable.as_deref());
         }
         let head = builder.build_unchecked();
-        self.heads_by_address.insert(address, head.clone());
-        self.heads_alive.push(object.clone().unbind());
-        self.heads.entry(head.clone()).or_insert_with(|| object.clone().unbind());
+        self.objects.heads_by_address.insert(address, head.clone());
+        self.objects.heads_alive.push(object.clone().unbind());
+        self.objects.heads.entry(head.clone()).or_insert_with(|| object.clone().unbind());
         Ok(head)
     }
 }
@@ -251,7 +273,11 @@ impl ToPython<'_> {
         let kwargs = PyDict::new(py);
         kwargs.set_item("variable_name", expr.variable_name())?;
         match expr.kind() {
-            ExprKind::Atom { name } => types.named_atom.bind(py).call((name,), Some(&kwargs)),
+            ExprKind::Atom { name, tag: Some(_) } => {
+                // every wrapped object is part of the subject or a default value
+                Err(PyRuntimeError::new_err(format!("no object is known for the atom {name:?}")))
+            }
+            ExprKind::Atom { name, tag: None } => types.named_atom.bind(py).call((name,), Some(&kwargs)),
             ExprKind::Wildcard(w) => {
                 let default = w.default.as_ref().map(|d| self.expr(py, d)).transpose()?;
                 kwargs.set_item("default_value", default)?;

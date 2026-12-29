@@ -288,7 +288,7 @@ impl FreeOf {
         let mut stack: Vec<&Expr> = exprs.iter().collect();
         while let Some(node) = stack.pop() {
             match node.kind() {
-                ExprKind::Atom { name } if *name == self.symbol_name => return false,
+                ExprKind::Atom { name, .. } if *name == self.symbol_name => return false,
                 ExprKind::Operation { operands, .. } => stack.extend(operands),
                 _ => {}
             }

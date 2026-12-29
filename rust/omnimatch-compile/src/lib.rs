@@ -67,6 +67,8 @@ pub enum CompileError {
     UnsupportedConstraint(String),
     /// A constraint's `rust_source` is not valid Rust.
     InvalidConstraintSource(String),
+    /// An atom has a tag (see [`Expr::tagged_atom`]), which only means something at run time.
+    TaggedAtom(String),
     /// Writing the output file failed.
     Io(String),
 }
@@ -79,6 +81,7 @@ impl fmt::Display for CompileError {
                 write!(f, "constraint {c} cannot be compiled (a CustomConstraint needs `with_rust_path`)")
             }
             CompileError::InvalidConstraintSource(s) => write!(f, "constraint source is not valid Rust: {s}"),
+            CompileError::TaggedAtom(name) => write!(f, "atom {name} cannot be compiled: it has a tag"),
             CompileError::Io(e) => write!(f, "cannot write the generated code: {e}"),
         }
     }
@@ -127,7 +130,24 @@ impl Compiler {
     /// The generated code as tokens.
     pub fn tokens(&self) -> Result<TokenStream, CompileError> {
         let name = syn_ident(&self.name)?;
-        Generator::new(self.matcher.export()).generate(&name)
+        let info = self.matcher.export();
+        for pattern in &info.patterns {
+            let mut tagged = None;
+            pattern.pattern.expression.for_each_preorder(&mut |e| {
+                let default = e.as_wildcard().and_then(|w| w.default.as_ref());
+                for atom in
+                    default.map_or_else(|| vec![e.clone()], |d| d.preorder_iter().into_iter().map(|p| p.0).collect())
+                {
+                    if atom.atom_tag().is_some() {
+                        tagged = Some(atom.to_string());
+                    }
+                }
+            });
+            if let Some(name) = tagged {
+                return Err(CompileError::TaggedAtom(name));
+            }
+        }
+        Generator::new(info).generate(&name)
     }
 
     /// The generated code as a string (unformatted).
@@ -292,7 +312,7 @@ impl Tables {
         }
         let variable = self.opt_string(expr.variable_name());
         let (kind, fixed, a, b, operands) = match expr.kind() {
-            ExprKind::Atom { name } => (quote!(rt::EXPR_ATOM), false, self.string(name), NONE, Span::EMPTY),
+            ExprKind::Atom { name, .. } => (quote!(rt::EXPR_ATOM), false, self.string(name), NONE, Span::EMPTY),
             ExprKind::Wildcard(w) => {
                 let default = w.default.as_ref().map_or(NONE, |d| self.expr(d));
                 (quote!(rt::EXPR_WILDCARD), w.fixed_size, w.min_count as u32, default, Span::EMPTY)
@@ -1004,5 +1024,15 @@ mod tests {
         assert_eq!(c.add(p.clone()), 0);
         assert_eq!(c.add(p), 0);
         assert_eq!(c.len(), 1);
+    }
+
+    #[test]
+    fn tagged_atoms_are_rejected() {
+        let tagged = Expr::tagged_atom("v", std::num::NonZeroU64::MIN);
+        for pattern in [tagged.clone(), Expr::optional("x", tagged)] {
+            let mut c = Compiler::new("M");
+            c.add(Pattern::new(pattern));
+            assert_eq!(c.generate(), Err(CompileError::TaggedAtom("v".into())));
+        }
     }
 }

@@ -1243,3 +1243,39 @@ fn add_after_match() {
         assert_eq!(found, ["1 {x ↦ b}", "2 {x ↦ a}"], "{subject}");
     }
 }
+
+#[test]
+fn tagged_atoms() {
+    let v = |tag| Expr::tagged_atom("v", std::num::NonZeroU64::new(tag).unwrap());
+    let plain = Expr::atom("v");
+    let x = || make_dot_variable("x");
+    assert!(v(1) == v(1) && v(1) != v(2) && v(1) != plain);
+    assert!(v(1).is_equivalent(&plain) && plain.is_equivalent(&v(1)) && !v(1).is_equivalent(&v(2)));
+
+    let counts = |subject: &Expr, pattern: &Expr| {
+        let pattern = Pattern::new(pattern.clone());
+        (match_pattern(subject, &pattern).unwrap().len(), matcher_of(&[pattern]).match_all(subject).len())
+    };
+    // constants: a tag is compatible with no tag; one-to-one matching only
+    // looks at names outside of commutative operations (as in Python)
+    for (subject, pattern, one, many) in
+        [(v(1), v(1), 1, 1), (v(1), plain.clone(), 1, 1), (plain.clone(), v(1), 1, 1), (v(1), v(2), 1, 0)]
+    {
+        assert_eq!(counts(&f(&[subject.clone()]), &f(&[pattern.clone()])), (one, many), "{subject:?} {pattern:?}");
+        assert_eq!(
+            counts(&f_c(&[f(&[subject.clone()]), a()]), &f_c(&[f(&[pattern.clone()]), x()])),
+            (many, many),
+            "{subject:?} {pattern:?}"
+        );
+    }
+    // repeated variables
+    assert_eq!(counts(&f(&[v(1), v(1)]), &f(&[x(), x()])), (1, 1));
+    assert_eq!(counts(&f(&[v(1), v(2)]), &f(&[x(), x()])), (0, 0));
+    assert_eq!(counts(&f(&[v(1), plain.clone()]), &f(&[x(), x()])), (1, 1));
+    // each match binds the right atom
+    let matcher = matcher_of(&[Pattern::new(f_c(&[plain, x()]))]);
+    let mut bound: Vec<_> =
+        matcher.match_all(&f_c(&[v(1), v(2)])).iter().map(|(_, s)| s.get("x").cloned().unwrap()).collect();
+    bound.sort();
+    assert_eq!(bound, [Replacement::Single(v(1)), Replacement::Single(v(2))]);
+}

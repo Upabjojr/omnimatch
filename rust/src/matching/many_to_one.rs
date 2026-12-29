@@ -58,7 +58,7 @@ enum Label {
 /// The key under which a state stores its transitions (Python: `TransitionKey`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Key {
-    /// A specific atom (without variable name).
+    /// An atom (without variable name and tag: tags are compared by the transition).
     Expr(Expr),
     /// A specific operation head.
     Operation(Head),
@@ -340,6 +340,18 @@ fn name_for_position(position: &[usize], variables: &[(String, String)]) -> Stri
     format!("{base}_{counter}")
 }
 
+/// `atom` as a transition key: without its tag, and with the given variable name.
+fn atom_key(atom: &Expr, variable_name: Option<&str>) -> Expr {
+    if atom.atom_tag().is_none() && atom.variable_name() == variable_name {
+        return atom.clone();
+    }
+    let key = Expr::atom(atom.atom_name().expect("an atom"));
+    match variable_name {
+        Some(_) => key.with_variable_name(variable_name),
+        None => key,
+    }
+}
+
 fn label_and_key(expression: Option<&Expr>) -> (Label, Key) {
     let Some(expression) = expression else { return (Label::Epsilon, Key::Any) };
     match expression.kind() {
@@ -351,7 +363,7 @@ fn label_and_key(expression: Option<&Expr>) -> (Label, Key) {
         }
         ExprKind::Atom { .. } => {
             let anonymous = expression.with_variable_name(None);
-            (Label::Expr(anonymous.clone()), Key::Expr(anonymous))
+            (Label::Expr(anonymous), Key::Expr(atom_key(expression, None)))
         }
     }
 }
@@ -585,6 +597,7 @@ impl<'a> MatchIter<'a> {
             }
             Some(subject) => match subject.head() {
                 Some(head) => vec![Key::Operation(head.clone()), Key::AnyOperation, Key::Any],
+                None if subject.is_atom() => vec![Key::Expr(atom_key(subject, subject.variable_name())), Key::Any],
                 None => vec![Key::Expr(subject.clone()), Key::Any],
             },
         };
@@ -615,6 +628,11 @@ impl<'a> MatchIter<'a> {
                 };
             }
             Label::Expr(e) => {
+                if let (Some(tag), Some(subject)) = (e.atom_tag(), self.subjects.front().and_then(Expr::atom_tag)) {
+                    if tag != subject {
+                        return CONTINUE;
+                    }
+                }
                 if let ExprKind::Wildcard(w) = e.kind() {
                     if let Some(default) = &w.default {
                         if w.min_count > 0 {

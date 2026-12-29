@@ -27,7 +27,7 @@ pins `proc-macro2` and `quote` to releases that still support 1.70.
 
 | Python module                           | Rust                                | Status |
 |-----------------------------------------|-------------------------------------|--------|
-| `expressions/expressions.py`            | `src/expressions.rs`                | ported (`WildcardOperationHead` is `Head::any`), except `SymbolWrapper` and `to_/from_omnimatch_expression` |
+| `expressions/expressions.py`            | `src/expressions.rs`                | ported (`WildcardOperationHead` is `Head::any`, `SymbolWrapper` is `Expr::tagged_atom`), except `to_/from_omnimatch_expression` |
 | `expressions/substitution.py`           | `src/substitution.rs`               | ported |
 | `expressions/constraints.py`            | `src/constraints.rs`                | ported (`EqualVariablesConstraint`, `CustomConstraint`, `FreeOf`) |
 | `expressions/functions.py`              | methods on `Expr`, `matching/common.rs` | ported |
@@ -123,8 +123,9 @@ and hypothesis tests became exhaustive loops over small ranges.
   They work in both matchers (Python: many-to-one only), constraints on the head
   variable are checked, and `substitute` puts a bound head back into the
   expression.
-* `SymbolWrapper` (wrapping host-language objects) is not ported. Atoms are
-  identified by name only.
+* `SymbolWrapper` (wrapping host-language objects) becomes `Expr::tagged_atom`:
+  an atom with a name and a number standing for the object, which the caller
+  assigns (the Python bindings do). Compiled matchers do not support them.
 
 ## Python bugs found by the port
 

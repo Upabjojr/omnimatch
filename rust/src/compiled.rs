@@ -612,7 +612,7 @@ pub fn front(r: &Run) -> Front<'_> {
         None => Front::None,
         Some(subject) => match subject.kind() {
             ExprKind::Operation { head, .. } => Front::Operation(head),
-            ExprKind::Atom { name } if subject.variable_name().is_none() => Front::Atom(name),
+            ExprKind::Atom { name, .. } if subject.variable_name().is_none() => Front::Atom(name),
             _ => Front::Other,
         },
     }

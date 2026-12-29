@@ -7,13 +7,15 @@
 //! [`ExprKind`] says which variant it is. Operation metadata lives in an
 //! [`OperationHead`], shared through the [`Head`] handle.
 //!
-//! Not ported yet: `SymbolWrapper` (wrapping arbitrary host-language objects) and
-//! `WildcardOperationHead` (only used by the many-to-one matcher).
+//! Python's `SymbolWrapper` (an atom wrapping an arbitrary object) has no direct
+//! counterpart: such an atom is represented by its name and a tag, a number
+//! standing for the object (see [`Expr::tagged_atom`]).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroU64;
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -381,8 +383,9 @@ pub struct WildcardSpec {
 /// The variant of an expression node.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ExprKind {
-    /// A constant symbol identified by its name (Python: `NamedAtom`).
-    Atom { name: String },
+    /// A constant symbol identified by its name (Python: `NamedAtom`) and
+    /// optionally a tag (see [`Expr::tagged_atom`]).
+    Atom { name: String, tag: Option<NonZeroU64> },
     /// A wildcard (pattern variable when it has a variable name).
     Wildcard(WildcardSpec),
     /// An operation applied to operands.
@@ -430,7 +433,19 @@ impl Expr {
 
     /// A constant atom (Python: `NamedAtom(name)`).
     pub fn atom(name: impl Into<String>) -> Expr {
-        Expr::from_parts(ExprKind::Atom { name: name.into() }, None)
+        Expr::from_parts(ExprKind::Atom { name: name.into(), tag: None }, None)
+    }
+
+    /// An atom standing for a host-language object (Python: `SymbolWrapper`).
+    /// The caller chooses the tags: equal objects should have the same one.
+    ///
+    /// Atoms with different tags, or with and without one, are not equal. In a
+    /// pattern, though, an atom without a tag matches any atom with its name,
+    /// and an atom with a tag also matches the one without (see
+    /// [`Expr::is_equivalent`]). One-to-one matching compares non-commutative
+    /// atoms by name only, as Python does.
+    pub fn tagged_atom(name: impl Into<String>, tag: NonZeroU64) -> Expr {
+        Expr::from_parts(ExprKind::Atom { name: name.into(), tag: Some(tag) }, None)
     }
 
     /// A general wildcard. `min_count == 0 && fixed_size` requires a default.
@@ -517,7 +532,15 @@ impl Expr {
     /// The atom's name, if this is an atom.
     pub fn atom_name(&self) -> Option<&str> {
         match self.kind() {
-            ExprKind::Atom { name } => Some(name),
+            ExprKind::Atom { name, .. } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The atom's tag, if this is an atom that has one.
+    pub fn atom_tag(&self) -> Option<NonZeroU64> {
+        match self.kind() {
+            ExprKind::Atom { tag, .. } => *tag,
             _ => None,
         }
     }
@@ -606,7 +629,7 @@ impl Expr {
         let mut result = Multiset::new();
         self.for_each_preorder(&mut |e| match e.kind() {
             ExprKind::Operation { head, .. } => result.add(head.name.clone()),
-            ExprKind::Atom { name } => result.add(name.clone()),
+            ExprKind::Atom { name, .. } => result.add(name.clone()),
             ExprKind::Wildcard(_) => {}
         });
         result
@@ -641,6 +664,26 @@ impl Expr {
     /// True if `needle` occurs anywhere in this expression tree.
     pub fn contains(&self, needle: &Expr) -> bool {
         self == needle || self.operands().iter().any(|o| o.contains(needle))
+    }
+
+    /// Equality, except that an atom without a tag equals every atom with the
+    /// same name. (So this is not transitive, and cannot be `Eq`.)
+    pub fn is_equivalent(&self, other: &Expr) -> bool {
+        if self == other {
+            return true;
+        }
+        if self.variable_name() != other.variable_name() {
+            return false;
+        }
+        match (self.kind(), other.kind()) {
+            (ExprKind::Atom { name: a, tag: ta }, ExprKind::Atom { name: b, tag: tb }) => {
+                a == b && (ta.is_none() || tb.is_none())
+            }
+            (ExprKind::Operation { head: ha, operands: oa }, ExprKind::Operation { head: hb, operands: ob }) => {
+                ha == hb && oa.len() == ob.len() && oa.iter().zip(ob).all(|(a, b)| a.is_equivalent(b))
+            }
+            _ => false,
+        }
     }
 
     /// The subexpression at `position`.
@@ -712,7 +755,7 @@ impl Ord for Expr {
             return Ordering::Equal;
         }
         let by_kind = match (self.kind(), other.kind()) {
-            (ExprKind::Atom { name: a }, ExprKind::Atom { name: b }) => a.cmp(b),
+            (ExprKind::Atom { name: a, tag: ta }, ExprKind::Atom { name: b, tag: tb }) => a.cmp(b).then(ta.cmp(tb)),
             (ExprKind::Wildcard(a), ExprKind::Wildcard(b)) => b
                 .fixed_size
                 .cmp(&a.fixed_size)
@@ -731,7 +774,7 @@ impl Ord for Expr {
 impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind() {
-            ExprKind::Atom { name } => match self.variable_name() {
+            ExprKind::Atom { name, .. } => match self.variable_name() {
                 // Same (odd) order as Python's NamedAtom.__str__.
                 Some(v) => write!(f, "{name}: {v}"),
                 None => write!(f, "{name}"),
@@ -766,7 +809,8 @@ impl fmt::Display for Expr {
 impl fmt::Debug for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind() {
-            ExprKind::Atom { name } => match self.variable_name() {
+            ExprKind::Atom { name, tag: Some(tag) } => write!(f, "TaggedAtom({name:?}, {tag})"),
+            ExprKind::Atom { name, tag: None } => match self.variable_name() {
                 Some(v) => write!(f, "NamedAtom({name:?}, variable_name={v})"),
                 None => write!(f, "NamedAtom({name:?})"),
             },

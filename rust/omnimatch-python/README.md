@@ -49,9 +49,12 @@ and the Python matcher can be faster.
 
 ## Differences from the Python matchers
 
-* **Expressions.** Only `NamedAtom`, `Wildcard` and `Operation` are supported.
-  Others, notably `SymbolWrapper` (wrapped Python objects, such as the numbers in
-  `f(1, 2)`), raise a `TypeError`, as do subclasses with their own `__eq__`.
+* **Expressions.** `NamedAtom`, `SymbolWrapper`, `Wildcard` and `Operation` are
+  supported. Other classes raise a `TypeError`, as do subclasses with their own
+  `__eq__`.
+* **Wrapped Python objects** (such as the numbers in `f(1, 2)`) are equal if they
+  are equal in Python and have the same name. So `f(x_, x_)` does not match
+  `f(1, 1.0)`, which the Python matchers accept.
 * **Not lazy.** `match` computes all matches before returning an iterator. Use
   `first_match` or `is_match` when one is enough.
 * **Constraints.** `FreeOf` and `EqualVariablesConstraint` run in Rust, others

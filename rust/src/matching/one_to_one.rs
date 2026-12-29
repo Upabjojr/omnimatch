@@ -159,7 +159,7 @@ fn match_(subjects: &[Expr], pattern: &Expr, subst: Substitution, cx: &Ctx, k: K
                 _ => k(subst),
             }
         }
-        ExprKind::Atom { name } => {
+        ExprKind::Atom { name, .. } => {
             if subjects.len() != 1 || subjects[0].atom_name() != Some(name) {
                 return CONTINUE;
             }
@@ -343,6 +343,23 @@ enum Step<'a> {
 
 type KRest<'a> = &'a mut dyn FnMut(Multiset<Expr>, Substitution) -> Flow;
 
+/// `subjects` without the constant operands of a pattern, if they are all there.
+fn remove_constants(subjects: &Multiset<Expr>, constants: &Multiset<Expr>) -> Option<Multiset<Expr>> {
+    if constants.is_subset(subjects) {
+        return Some(subjects.difference(constants));
+    }
+    if constants.len() > subjects.len() {
+        return None;
+    }
+    // some may only be equivalent; equal ones take precedence
+    let mut remaining = subjects.difference(constants);
+    for constant in constants.difference(subjects).iter() {
+        let equivalent = remaining.distinct_elements().find(|s| s.is_equivalent(constant))?.clone();
+        remaining = remaining.without_one(&equivalent);
+    }
+    Some(remaining)
+}
+
 fn match_commutative_operation(
     subject_ops: &[Expr],
     parts: &CommutativePatternsParts,
@@ -351,10 +368,10 @@ fn match_commutative_operation(
     k: K,
 ) -> Flow {
     let mut subjects: Multiset<Expr> = subject_ops.iter().cloned().collect();
-    if !parts.constant.is_subset(&subjects) {
+    let Some(remaining) = remove_constants(&subjects, &parts.constant) else {
         return CONTINUE;
-    }
-    subjects = subjects.difference(&parts.constant);
+    };
+    subjects = remaining;
     let rest_expr = parts.rest.combine(&parts.syntactic);
     let needed_length =
         parts.sequence_variable_min_length + parts.fixed_variable_length + rest_expr.len() + parts.wildcard_min_length;

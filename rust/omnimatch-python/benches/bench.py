@@ -26,6 +26,7 @@ CASES = {
     '100 patterns': (g(atoms[3], f(atoms[4], atoms[5])), [Pattern(g(a, f(x_, b))) for a in atoms[:10] for b in atoms[:10]]),
     'Python constraint': (
         f(*atoms), [Pattern(f(rest, x_, Wildcard.star('s')), CustomConstraint(lambda x: x.name > 'a5'))]),
+    'wrapped numbers': (f(*range(20)), [Pattern(f(rest, x_, 7, Wildcard.star('s')))]),
     'FreeOf constraint': (f(*atoms), [Pattern(f(rest, x_, Wildcard.star('s')), FreeOf('x', 'a5'))]),
 }
 

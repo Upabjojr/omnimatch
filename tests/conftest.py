@@ -2,7 +2,7 @@
 import pytest
 from types import ModuleType
 
-from omnimatch.expressions.expressions import Wildcard, Operation, SymbolWrapper
+from omnimatch.expressions.expressions import Wildcard, Operation
 from omnimatch.matching.one_to_one import match as match_one_to_one
 from omnimatch.matching.many_to_one import ManyToOneMatcher
 from omnimatch.expressions.functions import preorder_iter
@@ -101,8 +101,6 @@ def match_json_roundtrip(expression, *patterns):
 
 
 def match_native_many_to_one(expression, *patterns):
-    if any(isinstance(e, SymbolWrapper) for e in preorder_iter(expression)):
-        pytest.xfail('omnimatch_native does not support SymbolWrapper')
     matcher = omnimatch_native.ManyToOneMatcher(*patterns)
     for _, substitution in matcher.match(expression):
         yield substitution

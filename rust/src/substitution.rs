@@ -49,6 +49,17 @@ impl Replacement {
         matches!(self, Replacement::Sequence(_) | Replacement::Multiset(_))
     }
 
+    /// Equality with [`Expr::is_equivalent`] for the expressions (except in multisets).
+    fn is_equivalent(&self, other: &Replacement) -> bool {
+        match (self, other) {
+            (Replacement::Single(a), Replacement::Single(b)) => a.is_equivalent(b),
+            (Replacement::Sequence(a), Replacement::Sequence(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.is_equivalent(b))
+            }
+            _ => self == other,
+        }
+    }
+
     pub fn as_head(&self) -> Option<&Head> {
         match self {
             Replacement::Head(h) => Some(h),
@@ -161,7 +172,7 @@ impl Substitution {
             Replacement::Sequence(seq) => {
                 let same = match &replacement {
                     Replacement::Multiset(m) => &seq.iter().cloned().collect::<Multiset<_>>() == m,
-                    other => other == existing,
+                    other => other.is_equivalent(existing),
                 };
                 if same {
                     Ok(())
@@ -183,7 +194,7 @@ impl Substitution {
                 Ok(())
             }
             Replacement::Single(_) | Replacement::Head(_) => {
-                if &replacement == existing {
+                if replacement.is_equivalent(existing) {
                     Ok(())
                 } else {
                     Err(Conflict)

@@ -131,6 +131,92 @@ def test_add_after_match():
     assert len(list(matcher.match(f_c(a, b)))) == 2
 
 
+# ── wrapped Python objects ──
+
+class Value:
+    """Like a SymPy symbol: objects with the same name may differ."""
+    def __init__(self, name, key):
+        self.name, self.key = name, key
+
+    def __eq__(self, other):
+        return isinstance(other, Value) and self.key == other.key
+
+    def __hash__(self):
+        return hash(self.key)
+
+
+class Unhashable(Value):
+    __hash__ = None
+
+
+@both
+@pytest.mark.parametrize('value', [2, 'text', Value('v', 1), Unhashable('v', 1), [1, 2]])
+def test_wrapped_objects(match, value):
+    subject = f(SymbolWrapper(value), b)
+    [subst] = match(subject, Pattern(f(x_, b)))
+    assert subst['x'] is subject.operands[0]
+    name = subject.operands[0].name
+    for constant in (NamedAtom(name), SymbolWrapper(value)):
+        assert match(subject, Pattern(f(constant, x_))) == [{'x': b}]
+        assert match(f_c(*subject.operands), Pattern(f_c(constant, x_))) == [{'x': b}]
+        assert match(f(NamedAtom(name), b), Pattern(f(constant, x_))) == [{'x': b}]
+    assert match(f(SymbolWrapper(value), SymbolWrapper(value)), Pattern(f(x_, x_))) == [{'x': subject.operands[0]}]
+
+
+@both
+@pytest.mark.parametrize('kind', [Value, Unhashable])
+def test_objects_with_the_same_name(match, kind):
+    v, w = SymbolWrapper(kind('v', 1)), SymbolWrapper(kind('v', 2))
+    assert match(f(v, w), Pattern(f(x_, x_))) == []
+    [subst] = match(f(v, w), Pattern(f(x_, y_)))
+    assert subst['x'] is v and subst['y'] is w
+    found = match(f_c(v, w), Pattern(f_c(x_, y_)))
+    assert sorted((s['x'].value.key, s['y'].value.key) for s in found) == [(1, 2), (2, 1)]
+    [subst] = match(f_c(v, w), Pattern(f_c(w, x_)))
+    assert subst['x'] is v
+
+
+def test_cached_matches_distinguish_objects_with_the_same_name():
+    matcher = native.ManyToOneMatcher(Pattern(f_c(f(x_), b), CustomConstraint(lambda x: x.value.key > 0)))
+    for key in (1, -1, 2, -2, 1):
+        value = SymbolWrapper(Value('v', key))
+        found = [s for _, s in matcher.match(f_c(f(value), b))]
+        assert len(found) == (key > 0)
+        assert all(s['x'] is value for s in found)
+        if key == 2:
+            matcher.clear()
+
+
+def test_object_in_a_pattern_added_after_a_match():
+    matcher = native.ManyToOneMatcher(Pattern(f_c(x_, b)))
+    v = SymbolWrapper(Value('v', 1))
+    for _ in range(2):
+        assert matcher.is_match(f_c(v, b))
+        matcher.add(Pattern(f_c(v, x_)), 'v')
+        assert [s for l, s in matcher.match(f_c(v, b)) if l == 'v'] == [{'x': b}]
+        matcher.clear()
+    assert not any(l == 'v' for l, _ in matcher.match(f_c(SymbolWrapper(Value('v', 2)), b)))
+
+
+def test_many_objects():
+    """More than a matcher remembers between calls."""
+    matcher = native.ManyToOneMatcher(Pattern(f_c(x_, 0)))
+    for start in range(0, 240_000, 40_000):
+        subject = f_c(f(*range(start, start + 40_000)), 0)
+        [(_, subst)] = matcher.match(subject)
+        assert subst['x'].operands[0].value == start
+
+
+def test_exception_when_comparing_objects():
+    class Incomparable(list):
+        def __eq__(self, other):
+            raise Failing
+
+    subject = f(Incomparable(), Incomparable())
+    with pytest.raises(Failing):
+        native.match(subject, Pattern(f(x_, y_)))
+
+
 # ── constraints ──
 
 @pytest.mark.parametrize('rename', [True, False])
@@ -259,7 +345,7 @@ def test_unsupported_expressions(match):
         def __eq__(self, other):
             return self is other
 
-    for subject in (f(1), f(Odd('a')), 'a', None):
+    for subject in (f(Odd('a')), 'a', 1, None):
         with pytest.raises(TypeError):
             match(subject, Pattern(f(x_)))
     with pytest.raises(TypeError):
@@ -342,12 +428,13 @@ def as_set(matches):
 @pytest.mark.parametrize('seed', range(8))
 def test_random_expressions_match_like_python(seed):
     rng = random.Random(seed)
-    leaves = [a, b, x_, y_, x_, y_, Wildcard.star('s'), Wildcard.plus('p')]
+    leaves = [a, b, SymbolWrapper(1), SymbolWrapper(Value('v', 1)), x_, y_, x_, y_, Wildcard.star('s'), Wildcard.plus('p')]
     constraints = [
         CustomConstraint(lambda x: str(x) < 'b'), CustomConstraint(lambda x, y: x != y), FreeOf('y', 'a'),
         EqualVariablesConstraint('x', 'y')
     ]
     found = 0
+    v1, v2 = SymbolWrapper(Value('v', 1)), SymbolWrapper(Value('v', 2))
     for _ in range(150):
         patterns = []
         for _ in range(4):
@@ -357,7 +444,7 @@ def test_random_expressions_match_like_python(seed):
             patterns.append(Pattern(expression, *rng.sample(usable, min(len(usable), rng.randint(0, 1)))))
         python, rust = omnimatch.ManyToOneMatcher(*patterns), native.ManyToOneMatcher(*patterns)
         for _ in range(4):
-            subject = random_expression(rng, 3, [a, b, c])
+            subject = random_expression(rng, 3, [a, b, SymbolWrapper(1), v1, v2])
             for pattern in patterns:
                 expected = as_set(omnimatch.match(subject, pattern))
                 assert as_set(native.match(subject, pattern)) == expected, (str(subject), repr(pattern))
