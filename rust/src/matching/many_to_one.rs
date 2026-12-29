@@ -1014,6 +1014,8 @@ impl CommutativeMatcher {
                         let renaming = operand.variable_set().into_iter().map(|n| (n.clone(), n)).collect();
                         let anonymous = operand.is_anonymous();
                         let index = self.automaton.internal_add(pattern, renaming);
+                        // the operands seen so far were not matched against it
+                        self.core.clear();
                         if anonymous {
                             self.core.anonymous_patterns.insert(index);
                         }

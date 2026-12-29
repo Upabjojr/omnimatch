@@ -1223,3 +1223,23 @@ fn one_identity_defaults_are_checked_against_constraints() {
     let reciprocal = pow.call(vec![sum, Expr::atom("-1")]);
     assert_eq!(matcher.match_all(&int.call(vec![reciprocal, x.clone()])).len(), 1);
 }
+
+#[test]
+fn add_after_match() {
+    // the operand matches cached by commutative matchers have to include patterns added later
+    let x = || make_dot_variable("x");
+    let cases = [
+        (f_c(&[a(), x()]), f_c(&[b(), x()]), f_c(&[a(), b()])),
+        (f_ac(&[a(), x()]), f_ac(&[b(), x()]), f_ac(&[a(), b()])),
+        (f_c(&[f_c(&[a(), x()]), c()]), f_c(&[f_c(&[b(), x()]), c()]), f_c(&[f_c(&[a(), b()]), c()])),
+    ];
+    for (first, second, subject) in cases {
+        let mut matcher = ManyToOneMatcher::new();
+        matcher.add_with_label(Pattern::new(first), 1);
+        assert_eq!(matcher.match_all(&subject).len(), 1);
+        matcher.add_with_label(Pattern::new(second), 2);
+        let mut found: Vec<String> = matcher.match_all(&subject).iter().map(|(l, s)| format!("{l} {s}")).collect();
+        found.sort();
+        assert_eq!(found, ["1 {x ↦ b}", "2 {x ↦ a}"], "{subject}");
+    }
+}

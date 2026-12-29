@@ -242,8 +242,6 @@ impl ManyToOneMatcher {
             ));
         }
         let label = label.unwrap_or_else(|| pattern.clone());
-        // operands cached so far have not been matched against the new pattern
-        inner.matcher.clear();
         inner.matcher.add_with_label(converted, Label(label.unbind()));
         inner.pattern_nodes = inner.pattern_nodes.max(info.nodes);
         Ok(())

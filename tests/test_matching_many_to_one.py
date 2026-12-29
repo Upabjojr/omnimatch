@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
+import random
+
 import pytest
+from multiset import Multiset
 
 from omnimatch.expressions.constraints import CustomConstraint
 from omnimatch.expressions.expressions import NamedAtom, Pattern, Operation, Arity, Wildcard
@@ -338,3 +341,44 @@ def test_same_commutative_operation_named_and_unnamed():
     matcher = ManyToOneMatcher(pattern1, pattern2)
     results = {p: s for p, s in matcher.match(f(f_c(a, b)))}
     assert results == {pattern1: {'x': b, 'y': f_c(a, b)}, pattern2: {'x': b}}
+
+
+@pytest.mark.parametrize('first, second, subject, expected', [
+    (f_c(a, x_),            f_c(b, x_),             f_c(a, b),              {'x': a}),
+    (f_c(a, x_),            f_c(b, x___),           f_c(a, b),              {'x': Multiset([a])}),
+    (f_ac(a, x_),           f_ac(b, x_),            f_ac(a, b),             {'x': a}),
+    (f_c(f_c(a, x_), c),    f_c(f_c(b, x_), c),     f_c(f_c(a, b), c),      {'x': a}),
+    (f(f_c(a, x_)),         f(f_c(b, x_)),          f(f_c(a, b)),           {'x': a}),
+    (f_c(a, oa_),           f_c(b, o2b_),           f_c(b),                 {'o2': b}),
+])  # yapf: disable
+def test_add_after_match(first, second, subject, expected):
+    """The operand matches cached by commutative matchers have to include patterns added later."""
+    matcher = ManyToOneMatcher(Pattern(first))
+    list(matcher.match(subject))
+    matcher.add(Pattern(second), 'second')
+    assert [s for label, s in matcher.match(subject) if label == 'second'] == [expected]
+
+
+@pytest.mark.parametrize('seed', range(5))
+def test_add_between_matches_is_like_a_new_matcher(seed):
+    rng = random.Random(seed)
+
+    def expression(depth, leaves):
+        if depth == 0 or rng.random() < 0.3:
+            return rng.choice(leaves)
+        return rng.choice([f, f_c, f_ac])(*(expression(depth - 1, leaves) for _ in range(rng.randint(1, 3))))
+
+    def matches(matcher, subject):
+        return sorted((label, sorted((k, str(v)) for k, v in s.items())) for label, s in matcher.match(subject))
+
+    for _ in range(20):
+        subjects = [f_c(a, b), f_ac(a, b)] + [expression(3, [a, b]) for _ in range(4)]
+        patterns = [Pattern(expression(2, [a, b, x_, y_, z___])) for _ in range(6)]
+        reused = ManyToOneMatcher()
+        for count, pattern in enumerate(patterns, 1):
+            reused.add(pattern, count)
+            new = ManyToOneMatcher()
+            for label, p in enumerate(patterns[:count], 1):
+                new.add(p, label)
+            for subject in subjects:
+                assert matches(reused, subject) == matches(new, subject)

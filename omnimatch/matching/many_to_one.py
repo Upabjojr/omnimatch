@@ -1371,6 +1371,9 @@ class CommutativeMatcher(TypedModel):
                     vnames = set(e.variable_name for e in preorder_iter(pattern.expression) if hasattr(e, 'variable_name') and e.variable_name is not None)
                     renaming = {n: n for n in vnames}
                     index = self.automaton._internal_add(pattern, None, renaming)
+                    if self.subjects or self.optional_subject_id != -1:
+                        # The operands cached so far were not matched against the new pattern
+                        self.clear()
                     if is_anonymous(pattern.expression):
                         self.anonymous_patterns.add(index)
                 pattern_set.add(index)
